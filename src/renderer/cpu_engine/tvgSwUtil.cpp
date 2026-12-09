@@ -30,8 +30,14 @@
 void utilExport(SwOutline* outline, const Matrix& transform, BBox& bbox)
 {
     // the range in which rle neither overflows nor exceeds its subdivision stacks
+#ifdef THORVG_64BIT_SUPPORT
+    // int64: 63 - 8 (fraction) - 1 (point difference) - 2 (hypot) = 52 bits, but the depth of the rle stacks limits it first,
+    // 31 line splits: 2^36 * 2 (point difference) * 1.375 (hypot) / 2^31 <= 2^7 (SHRT_MAX)
+    constexpr auto LIMIT = static_cast<float>(1LL << 36);
+#else
     // int32: 31 - 8 (fraction) - 1 (point difference) = 22 bits
     constexpr auto LIMIT = static_cast<float>((1 << 22) - 1);
+#endif
 
     outline->out.reserve(outline->path->pts.count);
 
@@ -43,12 +49,21 @@ void utilExport(SwOutline* outline, const Matrix& transform, BBox& bbox)
         if (bbox.max.x < t.x) bbox.max.x = t.x;
         if (bbox.min.y > t.y) bbox.min.y = t.y;
         if (bbox.max.y < t.y) bbox.max.y = t.y;
-        outline->out.push({int32_t(t.x * 64.0f), int32_t(t.y * 64.0f)});
+        outline->out.push({static_cast<int_t>(t.x * 64.0f), static_cast<int_t>(t.y * 64.0f)});
     }
 }
 
-bool utilBBox(const BBox& bbox, const RenderRegion& clipBox, RenderRegion& renderBox, bool fastTrack)
+bool utilBBox(const BBox& box, const RenderRegion& clipBox, RenderRegion& renderBox, bool fastTrack)
 {
+#ifdef THORVG_64BIT_SUPPORT
+    // the path coordinates may exceed the int32_t range of the region
+    Point min = {static_cast<float>(clipBox.xMin), static_cast<float>(clipBox.yMin)};
+    Point max = {static_cast<float>(clipBox.xMax), static_cast<float>(clipBox.yMax)};
+    BBox bbox = {tvg::min(max, tvg::max(min, box.min)), tvg::min(max, tvg::max(min, box.max))};
+#else
+    auto& bbox = box;
+#endif
+
     if (fastTrack) {
         renderBox.xMin = (int32_t)round(bbox.min.x);
         renderBox.yMin = (int32_t)round(bbox.min.y);
