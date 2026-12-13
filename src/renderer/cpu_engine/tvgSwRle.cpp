@@ -512,6 +512,14 @@ static bool _moveTo(RleWorker& rw, const SwPoint& to)
 }
 
 
+//the sides of the band that the point lies beyond: below(1), above(2), right(4), left(8)
+static inline int _beyond(const RleWorker& rw, const SwPoint& pt)
+{
+    auto e = TRUNC(pt);
+    return (e.y >= rw.cellMax.y) | (e.y < rw.cellMin.y) << 1 | (e.x >= rw.cellMax.x) << 2 | (e.x < rw.cellMin.x) << 3;
+}
+
+
 static bool _lineTo(RleWorker& rw, const SwPoint& to)
 {
     auto e1 = TRUNC(rw.pos);
@@ -533,8 +541,12 @@ static bool _lineTo(RleWorker& rw, const SwPoint& to)
 
         // avoid possible arithmetic overflow below by splitting
         if (HYPOT(diff) > SHRT_MAX) {
-            _splitLine(line);
-            ++line;
+            //a long line beyond one side of the band needs no split:
+            //nothing is drawn above, below or to the right, and only the cover (dy) counts to the left
+            auto side = _beyond(rw, line[0]) & _beyond(rw, line[1]);
+            if (side & 7) line[1] = line[0];
+            else if (side && diff.x != 0) line[1].x = line[0].x;
+            else _splitLine(line++);
             continue;
         }
 
@@ -677,7 +689,11 @@ static bool _cubicTo(RleWorker& rw, const SwPoint& ctrl1, const SwPoint& ctrl2, 
             auto diff2 = arc[2] - arc[0];
 
             //avoid possible arithmetic overflow below by splitting
-            if ((L | abs(diff1.x) | abs(diff1.y) | abs(diff2.x) | abs(diff2.y)) > SHRT_MAX) goto split;
+            if ((L | abs(diff1.x) | abs(diff1.y) | abs(diff2.x) | abs(diff2.y)) > SHRT_MAX) {
+                //a long arc beyond one side of the band needs no split, its chord gives the same cells
+                if (_beyond(rw, arc[0]) & _beyond(rw, arc[1]) & _beyond(rw, arc[2]) & _beyond(rw, arc[3])) goto draw;
+                goto split;
+            }
 
             //max deviation may be as much as (s/L) * 3/4 (if Hain's v = 1)
             auto sLimit = L * (ONE_PIXEL / 6);
@@ -698,9 +714,12 @@ static bool _cubicTo(RleWorker& rw, const SwPoint& ctrl1, const SwPoint& ctrl2, 
             goto draw;
         }
     split:
-        _splitCubic(arc);
-        arc += 3;
-        continue;
+        //a full stack draws the chord
+        if (end - arc > 6) {
+            _splitCubic(arc);
+            arc += 3;
+            continue;
+        }
 
     draw:
         if (!_lineTo(rw, arc[0])) return false;
